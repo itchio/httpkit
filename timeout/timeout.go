@@ -40,8 +40,12 @@ func SetSimulateOffline(enabled bool) {
 	simulateOffline = enabled
 }
 
-func timeoutDialer(cTimeout time.Duration, rwTimeout time.Duration) func(net, addr string) (net.Conn, error) {
+func timeoutDialer(cTimeout time.Duration, rwTimeout time.Duration, ipv4Only bool) func(net, addr string) (net.Conn, error) {
 	return func(netw, addr string) (net.Conn, error) {
+		if ipv4Only && netw == "tcp" {
+			netw = "tcp4"
+		}
+
 		if simulateOffline {
 			return nil, &net.OpError{
 				Op:  "dial",
@@ -68,9 +72,18 @@ func timeoutDialer(cTimeout time.Duration, rwTimeout time.Duration) func(net, ad
 
 // NewClient returns a new http client with custom connect and r/w timeouts.
 func NewClient(connectTimeout time.Duration, readWriteTimeout time.Duration) *http.Client {
+	return newClient(connectTimeout, readWriteTimeout, false)
+}
+
+// NewIPv4Client is NewClient, but only connects over IPv4.
+func NewIPv4Client(connectTimeout time.Duration, readWriteTimeout time.Duration) *http.Client {
+	return newClient(connectTimeout, readWriteTimeout, true)
+}
+
+func newClient(connectTimeout time.Duration, readWriteTimeout time.Duration, ipv4Only bool) *http.Client {
 	transport := &http.Transport{
 		Proxy:           http.ProxyFromEnvironment,
-		Dial:            timeoutDialer(connectTimeout, readWriteTimeout),
+		Dial:            timeoutDialer(connectTimeout, readWriteTimeout, ipv4Only),
 		IdleConnTimeout: readWriteTimeout,
 		// net/http disables HTTP/2 when a custom Dial is set, and on Go 1.27+
 		// http2.ConfigureTransport no longer overrides that.

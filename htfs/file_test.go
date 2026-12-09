@@ -30,8 +30,8 @@ func (ifs *itchtfs) Scheme() string {
 	return "itchtfs"
 }
 
-func (ifs *itchtfs) MakeResource(u *url.URL) (htfs.GetURLFunc, htfs.NeedsRenewalFunc, error) {
-	return ifs.GetURL, ifs.NeedsRenewal, nil
+func (ifs *itchtfs) MakeResource(u *url.URL) (htfs.Resource, error) {
+	return htfs.Resource{GetURL: ifs.GetURL, NeedsRenewal: ifs.NeedsRenewal}, nil
 }
 
 func (ifs *itchtfs) GetURL(context.Context) (string, error) {
@@ -70,10 +70,10 @@ func Test_OpenRemoteDownloadBuild(t *testing.T) {
 	u, err := url.Parse("itchtfs:///upload/187770/download/builds/6996?api_key=foo")
 	assert.NoError(err)
 
-	getURL, needsRenewal, err := ifs.MakeResource(u)
+	res, err := ifs.MakeResource(u)
 	assert.NoError(err)
 
-	f, err := htfs.Open(context.Background(), getURL, needsRenewal, defaultSettings(t))
+	f, err := htfs.Open(context.Background(), res, defaultSettings(t))
 	assert.NoError(err)
 
 	s, err := f.Stat()
@@ -106,7 +106,7 @@ func newSimple(t *testing.T, url string) (*htfs.File, error) {
 		return false
 	}
 
-	hf, err := htfs.Open(context.Background(), getURL, needsRenewal, defaultSettings(t))
+	hf, err := htfs.Open(context.Background(), htfs.Resource{GetURL: getURL, NeedsRenewal: needsRenewal}, defaultSettings(t))
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -327,7 +327,7 @@ func Test_FileURLRenewal(t *testing.T) {
 
 	settings := defaultSettings(t)
 	settings.ForbidBacktracking = true
-	hf, err := htfs.Open(context.Background(), getURL, needsRenewal, settings)
+	hf, err := htfs.Open(context.Background(), htfs.Resource{GetURL: getURL, NeedsRenewal: needsRenewal}, settings)
 	assert.NoError(err)
 
 	assert.EqualValues(1, ctx.numGET, "expected number of GET requests")
@@ -369,7 +369,7 @@ func Test_FileURLRenewal(t *testing.T) {
 
 	ctx.requiredT = 3000
 
-	hf, err = htfs.Open(context.Background(), getURL, needsRenewal, defaultSettings(t))
+	hf, err = htfs.Open(context.Background(), htfs.Resource{GetURL: getURL, NeedsRenewal: needsRenewal}, defaultSettings(t))
 	assert.NoError(err)
 
 	assert.EqualValues(1, renewalsAdvertised, "number of renewals advertised")

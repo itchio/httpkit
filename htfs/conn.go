@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/itchio/httpkit/htfs/backtracker"
+	"github.com/itchio/httpkit/redirect"
 	"github.com/pkg/errors"
 )
 
@@ -125,6 +126,13 @@ func (c *conn) tryConnect(offset int64) error {
 
 	byteRange := fmt.Sprintf("bytes=%d-", offset)
 	req.Header.Set("Range", byteRange)
+
+	if hf.prepareRequest != nil {
+		req, err = redirect.Prepare(req, hf.prepareRequest)
+		if err != nil {
+			return errors.Wrapf(err, "in conn.tryConnect, while preparing request")
+		}
+	}
 
 	hf.log("[%9d-%9d] (tryConnect) GET %s Range: %s", offset, offset, hf.currentURL, byteRange)
 

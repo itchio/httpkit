@@ -21,6 +21,7 @@ import (
 	"github.com/itchio/headway/united"
 
 	"github.com/itchio/httpkit/neterr"
+	"github.com/itchio/httpkit/redirect"
 	"github.com/itchio/httpkit/retrycontext"
 	"github.com/pkg/errors"
 )
@@ -34,6 +35,28 @@ type GetURLFunc func(ctx context.Context) (urlString string, err error)
 
 // A NeedsRenewalFunc analyzes an HTTP response and returns true if it needs to be renewed
 type NeedsRenewalFunc func(res *http.Response, body []byte) bool
+
+// A PrepareRequestFunc modifies a request before it is sent, for example to
+// add credentials. It is called for every request made to the resource's
+// URL. Headers it adds or changes are removed from every redirect, whatever
+// its host or scheme, as are Authorization, Proxy-Authorization and Referer.
+type PrepareRequestFunc func(req *http.Request) error
+
+// A Resource describes a remote file that a File reads from.
+type Resource struct {
+	// GetURL returns the URL to request. Required.
+	GetURL GetURLFunc
+
+	// NeedsRenewal reports whether a failed response means the URL should
+	// be obtained again from GetURL. Optional: nil never renews.
+	NeedsRenewal NeedsRenewalFunc
+
+	// PrepareRequest is applied to every request before it is sent.
+	// Optional.
+	PrepareRequest PrepareRequestFunc
+}
+
+func neverRenew(*http.Response, []byte) bool { return false }
 
 // A LogFunc prints debug message
 type LogFunc func(msg string)
@@ -71,11 +94,12 @@ var idMutex sync.Mutex
 // File allows accessing a file served by an HTTP server as if it was local
 // (for random-access reading purposes, not writing)
 type File struct {
-	getURL        GetURLFunc
-	needsRenewal  NeedsRenewalFunc
-	client        *http.Client
-	retrySettings *retrycontext.Settings
-	ctx           context.Context
+	getURL         GetURLFunc
+	needsRenewal   NeedsRenewalFunc
+	prepareRequest PrepareRequestFunc
+	client         *http.Client
+	retrySettings  *retrycontext.Settings
+	ctx            context.Context
 
 	Log      LogFunc
 	LogLevel int
@@ -134,11 +158,17 @@ type Settings struct {
 // to determine the remote file's size. If that fails (after retries), an error will be returned.
 // ctx bounds the file's whole life: every request, reads in progress and the
 // sleeps between retries end once it is done.
-func Open(ctx context.Context, getURL GetURLFunc, needsRenewal NeedsRenewalFunc, settings *Settings) (*File, error) {
-	client := settings.Client
-	if client == nil {
-		client = http.DefaultClient
+func Open(ctx context.Context, res Resource, settings *Settings) (*File, error) {
+	if res.GetURL == nil {
+		return nil, errors.New("htfs.Open: Resource.GetURL is required")
 	}
+	needsRenewal := res.NeedsRenewal
+	if needsRenewal == nil {
+		needsRenewal = neverRenew
+	}
+
+	// redirects never carry credentials or Referer, see package redirect
+	client := redirect.Client(settings.Client)
 
 	retryCtx := retrycontext.NewDefault()
 	if settings.RetrySettings != nil {
@@ -146,12 +176,13 @@ func Open(ctx context.Context, getURL GetURLFunc, needsRenewal NeedsRenewalFunc,
 	}
 
 	f := &File{
-		getURL:        getURL,
-		retrySettings: &retryCtx.Settings,
-		ctx:           ctx,
-		needsRenewal:  needsRenewal,
-		client:        client,
-		name:          "<remote file>",
+		getURL:         res.GetURL,
+		retrySettings:  &retryCtx.Settings,
+		ctx:            ctx,
+		needsRenewal:   needsRenewal,
+		prepareRequest: res.PrepareRequest,
+		client:         client,
+		name:           "<remote file>",
 
 		conns: make(map[string]*conn),
 		stats: &hstats{},
@@ -176,7 +207,7 @@ func Open(ctx context.Context, getURL GetURLFunc, needsRenewal NeedsRenewalFunc,
 		f.DumpStats = true
 	}
 
-	urlStr, err := getURL(ctx)
+	urlStr, err := f.getURL(ctx)
 	if err != nil {
 		return nil, errors.Wrapf(normalizeError(err), "htfs.Open (getting URL)")
 	}

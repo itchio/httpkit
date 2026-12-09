@@ -49,16 +49,11 @@ func setupHTTPClient(c *http.Client) {
 			return errors.New("stopped after 10 redirects")
 		}
 
-		// see https://github.com/itchio/itch/issues/965
-		// GitHub downloads redirect to AWS (at the time of this writing)
-		// and golang's default redirect handler does not forward
-		// headers like 'Range', which AS IT TURNS OUT are very important to us.
-		ireq := via[0]
-		for key, values := range ireq.Header {
-			for _, value := range values {
-				req.Header.Set(key, value)
-			}
-		}
+		// net/http copies the first request's headers, Range included
+		// (https://github.com/itchio/itch/issues/965), onto each redirect,
+		// and drops credentials such as Authorization when the redirect
+		// leaves the original domain. Don't copy them again here: that
+		// would leak credentials to whatever host a redirect points at.
 
 		// see https://github.com/itchio/itch/issues/1960
 		// if SourceForge sees a Referer (any Referer), it'll

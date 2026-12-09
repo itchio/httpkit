@@ -44,7 +44,7 @@ func Test_FileContextCancelsStalledRead(t *testing.T) {
 
 	settings := defaultSettings(t)
 	res := &itchtfs{url: server.URL}
-	f, err := htfs.Open(ctx, res.GetURL, res.NeedsRenewal, settings)
+	f, err := htfs.Open(ctx, htfs.Resource{GetURL: res.GetURL, NeedsRenewal: res.NeedsRenewal}, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func Test_FileContextCancelsBeforeConnect(t *testing.T) {
 
 	settings := defaultSettings(t)
 	res := &itchtfs{url: server.URL}
-	_, err := htfs.Open(ctx, res.GetURL, res.NeedsRenewal, settings)
+	_, err := htfs.Open(ctx, htfs.Resource{GetURL: res.GetURL, NeedsRenewal: res.NeedsRenewal}, settings)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
@@ -112,7 +112,7 @@ func Test_FileRequestTimeoutIsRetried(t *testing.T) {
 	settings := defaultSettings(t)
 	settings.Client = &http.Client{Timeout: 100 * time.Millisecond}
 	res := &itchtfs{url: server.URL}
-	f, err := htfs.Open(ctx, res.GetURL, res.NeedsRenewal, settings)
+	f, err := htfs.Open(ctx, htfs.Resource{GetURL: res.GetURL, NeedsRenewal: res.NeedsRenewal}, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func Test_FileContextCancelsBackoff(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := htfs.Open(ctx, res.GetURL, res.NeedsRenewal, settings)
+		_, err := htfs.Open(ctx, htfs.Resource{GetURL: res.GetURL, NeedsRenewal: res.NeedsRenewal}, settings)
 		done <- err
 	}()
 
@@ -192,7 +192,7 @@ func Test_FileContextStopsURLRenewal(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := htfs.Open(ctx, getURL, needsRenewal, settings)
+		_, err := htfs.Open(ctx, htfs.Resource{GetURL: getURL, NeedsRenewal: needsRenewal}, settings)
 		done <- err
 	}()
 

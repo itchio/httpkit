@@ -6,12 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/itchio/httpkit/eos/option"
 	"github.com/itchio/httpkit/htfs"
 	"github.com/stretchr/testify/assert"
 )
@@ -61,52 +61,69 @@ func Test_OpenLocalFile(t *testing.T) {
 	assert.NoError(t, f.Close())
 }
 
-type testfs struct {
-	url string
-}
-
-func (tfs *testfs) Scheme() string {
-	return "testfs"
-}
-
-func (tfs *testfs) MakeResource(u *url.URL) (htfs.GetURLFunc, htfs.NeedsRenewalFunc, error) {
-	return tfs.GetURL, tfs.NeedsRenewal, nil
-}
-
-func (tfs *testfs) GetURL(context.Context) (string, error) {
-	return tfs.url, nil
-}
-
-func (tfs *testfs) NeedsRenewal(res *http.Response, body []byte) bool {
-	return false
-}
-
-func Test_OpenRemoteDownloadBuild(t *testing.T) {
+func Test_OpenResource(t *testing.T) {
 	fakeData := []byte("aaaabbbb")
 
+	var gotAuth []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = append(gotAuth, r.Header.Get("Authorization"))
 		w.Header().Set("content-length", fmt.Sprintf("%d", len(fakeData)))
 		w.WriteHeader(200)
 		w.Write(fakeData)
 	}))
-	defer server.CloseClientConnections()
+	defer server.Close()
 
-	tfs := &testfs{server.URL}
-	assert.NoError(t, RegisterHandler(tfs))
-	assert.Error(t, RegisterHandler(tfs))
-	defer DeregisterHandler(tfs)
+	res := htfs.Resource{
+		GetURL: func(context.Context) (string, error) { return server.URL + "/file", nil },
+		PrepareRequest: func(req *http.Request) error {
+			req.Header.Set("Authorization", "secret")
+			return nil
+		},
+	}
 
-	f, err := Open(context.Background(), "nofs:///not-quite")
-	assert.Error(t, err)
-
-	f, err = Open(context.Background(), "testfs:///now/we/are/talking")
+	f, err := OpenResource(context.Background(), res, option.WithHTTPClient(server.Client()))
 	assert.NoError(t, err)
 
 	stats, err := f.Stat()
 	assert.NoError(t, err)
-
 	assert.EqualValues(t, len(fakeData), stats.Size())
 	assert.NoError(t, f.Close())
+
+	assert.NotEmpty(t, gotAuth)
+	for _, auth := range gotAuth {
+		assert.Equal(t, "secret", auth)
+	}
+
+	// HTFS_CHECK mode opens the resource twice
+	f, err = OpenResource(context.Background(), res, option.WithHTTPClient(server.Client()), option.WithHTFSCheck())
+	assert.NoError(t, err)
+	_, ok := f.(*CheckingFile)
+	assert.True(t, ok, "expected a CheckingFile")
+	assert.NoError(t, f.Close())
+}
+
+func Test_OpenSchemes(t *testing.T) {
+	_, err := Open(context.Background(), "nofs:///not-quite")
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "unsupported URL scheme")
+
+	_, err = Open(context.Background(), "itchfs:///upload/1/download?api_key=x")
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "no longer supported")
+	assert.NotContains(t, err.Error(), "api_key")
+
+	// a malformed http(s) URL is reported as such, without echoing it
+	_, err = Open(context.Background(), "https://example.com/%zz?api_key=secret")
+	assert.ErrorContains(t, err, "invalid https URL")
+	assert.NotContains(t, err.Error(), "secret")
+
+	// Windows drive paths parse as URLs with a one-letter scheme: they must
+	// still be opened as local files, not rejected.
+	for _, name := range []string{`C:\does\not\exist.zip`, `C:/does/not/exist.zip`, `C://does/not/exist.zip`, `d:\x`} {
+		_, err = Open(context.Background(), name)
+		assert.Error(t, err, name)
+		assert.True(t, os.IsNotExist(err), "%s: want a not-exist error from os.Open, got %v", name, err)
+	}
 }
 
 func Test_Htfs(t *testing.T) {
@@ -131,4 +148,18 @@ func Test_Htfs(t *testing.T) {
 	assert.EqualValues(t, fakeData, readData)
 
 	assert.NoError(t, f.Close())
+}
+
+// Local paths that merely contain "://" are files, not URLs.
+func Test_OpenLocalPathContainingSchemeSeparator(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a:")
+	assert.NoError(t, os.MkdirAll(dir, 0o755))
+	path := filepath.Join(dir, "b")
+	assert.NoError(t, os.WriteFile(path, []byte("hi"), 0o644))
+
+	name := filepath.Dir(dir) + "/a://b"
+	f, err := Open(context.Background(), name)
+	if assert.NoError(t, err) {
+		assert.NoError(t, f.Close())
+	}
 }
