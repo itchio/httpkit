@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -152,6 +153,11 @@ func Test_Htfs(t *testing.T) {
 
 // Local paths that merely contain "://" are files, not URLs.
 func Test_OpenLocalPathContainingSchemeSeparator(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// ':' can't appear in a file name on Windows; C://foo is covered
+		// by Test_OpenSchemes
+		t.Skip("needs a directory named a:")
+	}
 	dir := filepath.Join(t.TempDir(), "a:")
 	assert.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, "b")
